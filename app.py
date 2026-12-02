@@ -60,8 +60,9 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
         return pd.DataFrame()
 
     if not token.strip():
+        default_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
         sample = [
-            (0, "Page Nhà", "Yogurt Garden (Page Nhà)", my_page or "https://www.facebook.com/profile.php?id=61558845712653", "Công thức & Hương vị mới", "Sữa chua Hy Lạp vị dâu tây & hồng lê sánh mịn, đặt hũ ăn xế văn phòng hôm nay", 210, 28, 15),
+            (0, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Công thức & Hương vị mới", "Sữa chua Hy Lạp vị dâu tây & hồng lê sánh mịn, đặt hũ ăn xế văn phòng hôm nay", 210, 28, 15),
             (1, "Đối thủ", "Lucas Greek Yogurt Vietnam", "https://www.facebook.com/lucasgreekyogurt", "Dinh dưỡng & Quy trình", "Quy trình ủ tách whey chuẩn vị Hy Lạp, giữ trọn đạm tự nhiên và độ dẻo mịn", 465, 62, 41),
             (2, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Công thức & Hương vị mới", "Hũ Greek Yogurt mix granola hạt dinh dưỡng và trái cây tươi theo mùa", 330, 44, 22),
             (4, "Đối thủ", "Việt Healthy", "https://www.facebook.com/viethealthy", "Ưu đãi & Combo bán hàng", "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước", 275, 31, 19),
@@ -72,16 +73,27 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
             pdt = now - timedelta(days=d_ago)
             if pdt >= cutoff:
                 rows.append({
-                    "Phân loại": role, "Page / Thương hiệu": brand, "Link Page": purl,
-                    "Nhóm Nội Dung": topic, "Nội dung bài đăng": txt,
-                    "Likes": lk, "Comments": cm, "Shares": sh,
-                    "Tổng tương tác": lk + cm + sh, "Ngày đăng": pdt.strftime("%Y-%m-%d"), "Link bài viết": purl,
+                    "Phân loại": role,
+                    "Page / Thương hiệu": brand,
+                    "Link Page": purl,
+                    "Nhóm Nội Dung": topic,
+                    "Nội dung bài đăng": txt,
+                    "Likes": lk,
+                    "Comments": cm,
+                    "Shares": sh,
+                    "Tổng tương tác": lk + cm + sh,
+                    "Ngày đăng": pdt.strftime("%Y-%m-%d"),
+                    "Link bài viết": purl,
                 })
         return pd.DataFrame(rows)
 
     url = f"https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items?token={token.strip()}"
     role_map = {p.rstrip("/"): r for p, r in all_pages}
-    payload = {"startUrls": [{"url": p} for p, _ in all_pages], "resultsLimit": max_posts, "onlyPostsNewerThan": cutoff.strftime("%Y-%m-%d")}
+    payload = {
+        "startUrls": [{"url": p} for p, _ in all_pages],
+        "resultsLimit": max_posts,
+        "onlyPostsNewerThan": cutoff.strftime("%Y-%m-%d"),
+    }
     resp = requests.post(url, json=payload, timeout=180)
     resp.raise_for_status()
     rows = []
@@ -100,7 +112,9 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
             "Link Page": purl,
             "Nhóm Nội Dung": get_topic(txt),
             "Nội dung bài đăng": txt[:160] + ("..." if len(txt) > 160 else ""),
-            "Likes": lk, "Comments": cm, "Shares": sh,
+            "Likes": lk,
+            "Comments": cm,
+            "Shares": sh,
             "Tổng tương tác": lk + cm + sh,
             "Ngày đăng": pdt.strftime("%Y-%m-%d") if pdt else str(item.get("time") or "")[:10],
             "Link bài viết": item.get("url") or purl,
@@ -108,21 +122,110 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
     return pd.DataFrame(rows)
 
 
-st.markdown("""
-<style>
-.stApp { background-color: #FAF5EA; color: #4A2C20; }
-section[data-testid="stSidebar"] { background-color: #F4EAD5; border-right: 1px solid #E5D4B3; }
-div[data-testid="stMetric"] { background-color: #FFFFFF; border: 1px solid #EADBC8; border-left: 5px solid #B8292F; border-radius: 14px; padding: 14px 18px; }
-div[data-testid="stMetricLabel"] { color: #7A5444 !important; font-weight: 600; }
-div[data-testid="stMetricValue"] { color: #B8292F !important; font-weight: 700; }
-.stButton > button[kind="primary"] { background-color: #B8292F; color: #FFFFFF; border: none; border-radius: 10px; font-weight: 600; }
-.cover-box { width: 100%; border-radius: 18px; overflow: hidden; border: 2px solid #EADBC8; margin-bottom: 12px; }
-.cover-box img { width: 100%; max-height: 250px; object-fit: cover; display: block; }
-.title-bar { background: linear-gradient(90deg, #4A2C20 0%, #B8292F 100%); color: #FFFDF9; padding: 14px 20px; border-radius: 14px; margin-bottom: 16px; }
-.title-bar h2, .title-bar p { color: #FFFDF9; margin: 0; }
-.title-bar p { font-size: 0.9rem; color: #FCECD2; margin-top: 4px; }
-</style>
-""", unsafe_allow_html=True)
+st.markdown(
+    """
+    <style>
+    .stApp { background-color: #FAF5EA; color: #4A2C20; }
+    section[data-testid="stSidebar"] { background-color: #F4EAD5; border-right: 1px solid #E5D4B3; }
+    div[data-testid="stMetric"] { background-color: #FFFFFF; border: 1px solid #EADBC8; border-left: 5px solid #B8292F; border-radius: 14px; padding: 14px 18px; }
+    div[data-testid="stMetricLabel"] { color: #7A5444 !important; font-weight: 600; }
+    div[data-testid="stMetricValue"] { color: #B8292F !important; font-weight: 700; }
+    .stButton > button[kind="primary"] { background-color: #B8292F; color: #FFFFFF; border: none; border-radius: 10px; font-weight: 600; }
+    .cover-box { width: 100%; border-radius: 18px; overflow: hidden; border: 2px solid #EADBC8; margin-bottom: 12px; }
+    .cover-box img { width: 100%; max-height: 250px; object-fit: cover; display: block; }
+    .title-bar { background: linear-gradient(90deg, #4A2C20 0%, #B8292F 100%); color: #FFFDF9; padding: 14px 20px; border-radius: 14px; margin-bottom: 16px; }
+    .title-bar h2 { color: #FFFDF9; margin: 0; }
+    .title-bar p { font-size: 0.9rem; color: #FCECD2; margin: 4px 0 0 0; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 logo_b64, logo_mime = load_img(["logo.jpg", "logo.png", "logo.jpeg"])
-cover_b64, cover_mime = load_img
+cover_b64, cover_mime = load_img(["cover.jpg", "cover.png", "cover.jpeg"])
+
+with st.sidebar:
+    if logo_b64:
+        st.markdown(
+            f'<div style="text-align:center;margin-bottom:10px;"><img src="data:{logo_mime};base64,{logo_b64}" style="width:110px;height:110px;object-fit:cover;border-radius:50%;border:3px solid #B8292F;"/><div style="font-weight:700;color:#B8292F;margin-top:6px;">YOGURT GARDEN</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.divider()
+    token = st.text_input("Apify API Token", type="password", placeholder="Để trống để xem dữ liệu mẫu...")
+    my_page = st.text_input("Link Fanpage quán", value="https://www.facebook.com/profile.php?id=61558845712653")
+    default_comps = "\n".join([
+        "https://www.facebook.com/lucasgreekyogurt",
+        "https://www.facebook.com/suachuahylapbubble",
+        "https://www.facebook.com/viethealthy",
+        "https://www.facebook.com/classicdelivietnam",
+        "https://www.facebook.com/goodfoodvietnam",
+        "https://www.facebook.com/greenfoodvietnam",
+        "https://www.facebook.com/suachuadeotingtong",
+        "https://www.facebook.com/suachuaonggiatocbac",
+        "https://www.facebook.com/suachuanha",
+        "https://www.facebook.com/suachuathachlanep",
+    ])
+    comp_raw = st.text_area("10 Fanpage đối thủ (mỗi dòng 1 link)", value=default_comps, height=160)
+    days_back = st.selectbox("Khung thời gian quét", [7, 14, 30], index=0, format_func=lambda d: f"{d} ngày gần nhất")
+    max_posts = st.slider("Số bài tối đa / Page", 5, 50, 15, 5)
+    run_btn = st.button("Quét & Phân Tích", type="primary", use_container_width=True)
+
+if cover_b64:
+    st.markdown(f'<div class="cover-box"><img src="data:{cover_mime};base64,{cover_b64}" /></div>', unsafe_allow_html=True)
+
+st.markdown(
+    '<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Theo dõi 10 Fanpage đối thủ & bài đăng trong 7 ngày gần nhất</p></div>',
+    unsafe_allow_html=True,
+)
+
+comp_list = [x.strip() for x in comp_raw.splitlines() if x.strip()]
+if "df" not in st.session_state or run_btn:
+    try:
+        st.session_state["df"] = get_data(my_page, comp_list, token, max_posts, days_back)
+    except Exception as e:
+        st.error(f"Lỗi lấy dữ liệu: {e}")
+        st.session_state["df"] = get_data(my_page, comp_list, "", max_posts, days_back)
+
+df = st.session_state["df"]
+if df.empty:
+    st.warning("Không có bài viết nào trong khung thời gian đã chọn.")
+    st.stop()
+
+f1, f2 = st.columns(2)
+role_f = f1.selectbox("Lọc Page Quán / Đối Thủ", ["Tất cả", "Page Nhà", "Đối thủ"])
+topic_f = f2.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].unique().tolist()))
+
+fdf = df.copy()
+if role_f != "Tất cả":
+    fdf = fdf[fdf["Phân loại"] == role_f]
+if topic_f != "Tất cả":
+    fdf = fdf[fdf["Nhóm Nội Dung"] == topic_f]
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Tổng bài viết quét được", f"{len(fdf)} bài")
+c2.metric("Tương tác TB / bài", f"{int(fdf['Tổng tương tác'].mean()):,}" if not fdf.empty else "0")
+c3.metric("Bài tương tác cao nhất", f"{int(fdf['Tổng tương tác'].max()):,}" if not fdf.empty else "0")
+c4.metric("Tổng lượt chia sẻ", f"{int(fdf['Shares'].sum()):,}" if not fdf.empty else "0")
+
+t1, t2, t3 = st.tabs(["Bảng Xếp Hạng Bài Viết", "So Sánh Page Quán vs Đối Thủ", "Phân Tích Góc Nội Dung"])
+with t1:
+    r_df = fdf.sort_values("Tổng tương tác", ascending=False).reset_index(drop=True)
+    r_df.index += 1
+    st.dataframe(
+        r_df,
+        use_container_width=True,
+        column_config={
+            "Link Page": st.column_config.LinkColumn("Link Page", display_text="Mở Page"),
+            "Link bài viết": st.column_config.LinkColumn("Bài gốc", display_text="Xem bài"),
+        },
+    )
+with t2:
+    if not fdf.empty:
+        s_df = fdf.groupby(["Page / Thương hiệu", "Phân loại"], as_index=False)[["Likes", "Comments", "Shares", "Tổng tương tác"]].mean().round(1)
+        fig1 = px.bar(s_df, x="Page / Thương hiệu", y="Tổng tương tác", color="Phân loại", color_discrete_map={"Page Nhà": "#B8292F", "Đối thủ": "#2E6F40"}, text_auto=True)
+        st.plotly_chart(fig1, use_container_width=True)
+with t3:
+    if not fdf.empty:
+        tp_df = fdf.groupby("Nhóm Nội Dung", as_index=False).agg(So_bai=("Nội dung bài đăng", "count"), Tuong_tac_TB=("Tổng tương tác", "mean")).round(1)
+        fig2 = px.bar(tp_df, x="Nhóm Nội Dung", y="Tuong_tac_TB", color="So_bai", color_continuous_scale=["#F3C6C8", "#B8292F"], text_auto=True)
+        st.plotly_chart(fig2, use_container_width=True)
