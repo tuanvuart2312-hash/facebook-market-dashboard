@@ -10,13 +10,38 @@ st.set_page_config(page_title="Yogurt Garden - Market Intelligence", page_icon="
 BASE_DIR = Path(__file__).resolve().parent
 
 
-def load_img(names):
+def load_img(names, keyword):
+    # 1. Tìm theo danh sách tên chuẩn
     for n in names:
         p = BASE_DIR / n
         if p.exists() and p.is_file():
             ext = p.suffix.lower()
             mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
             return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
+
+    # 2. Tự dò file ảnh có chứa từ khóa logo / cover
+    img_exts = {".jpg", ".jpeg", ".png", ".webp"}
+    all_imgs = sorted([p for p in BASE_DIR.iterdir() if p.is_file() and p.suffix.lower() in img_exts])
+    for p in all_imgs:
+        if keyword in p.stem.lower():
+            ext = p.suffix.lower()
+            mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+            return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
+
+    # 3. Dự phòng: tự nhận diện theo kích thước/tên nếu chỉ có 2 file ảnh gốc (tên dài từ Facebook)
+    if len(all_imgs) >= 2:
+        # File tên chứa 8770942601023751397 là logo, file chứa 1005836864963081051 là cover
+        target_id = "8770942601023751397" if keyword == "logo" else "1005836864963081051"
+        for p in all_imgs:
+            if target_id in p.stem:
+                ext = p.suffix.lower()
+                mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+                return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
+        pick = all_imgs[1] if keyword == "logo" else all_imgs[0]
+        ext = pick.suffix.lower()
+        mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+        return base64.b64encode(pick.read_bytes()).decode("utf-8"), mime
+
     return "", "image/jpeg"
 
 
@@ -141,8 +166,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-logo_b64, logo_mime = load_img(["logo.jpg", "logo.png", "logo.jpeg"])
-cover_b64, cover_mime = load_img(["cover.jpg", "cover.png", "cover.jpeg"])
+logo_b64, logo_mime = load_img(["logo.jpg", "logo.png", "logo.jpeg", "logo.webp"], "logo")
+cover_b64, cover_mime = load_img(["cover.jpg", "cover.png", "cover.jpeg", "cover.webp"], "cover")
 
 with st.sidebar:
     if logo_b64:
