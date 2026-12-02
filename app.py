@@ -1,10 +1,120 @@
+import base64
+from pathlib import Path
 import plotly.express as px
 import streamlit as st
 from fb_collector import fetch_facebook_posts
 
-st.set_page_config(page_title="Phân Tích Thị Trường Sữa Chua Hy Lạp - Facebook", layout="wide")
+st.set_page_config(
+    page_title="Yogurt Garden - Market Intelligence",
+    page_icon="🍓",
+    layout="wide",
+)
+
+
+def img_to_base64(path: str) -> str:
+    p = Path(path)
+    if not p.exists():
+        return ""
+    return base64.b64encode(p.read_bytes()).decode("utf-8")
+
+
+# CSS đồng bộ màu sắc theo logo & ảnh bìa quán (Kem ấm #FAF5EA, Đỏ dâu #B8292F, Nâu đậm #4A2C20)
+st.markdown(
+    """
+    <style>
+    .stApp {
+        background-color: #FAF5EA;
+        color: #4A2C20;
+    }
+    section[data-testid="stSidebar"] {
+        background-color: #F4EAD5;
+        border-right: 1px solid #E5D4B3;
+    }
+    div[data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #EADBC8;
+        border-left: 5px solid #B8292F;
+        border-radius: 14px;
+        padding: 14px 18px;
+        box-shadow: 0 2px 6px rgba(74, 44, 32, 0.05);
+    }
+    div[data-testid="stMetricLabel"] {
+        color: #7A5444 !important;
+        font-weight: 600;
+    }
+    div[data-testid="stMetricValue"] {
+        color: #B8292F !important;
+        font-weight: 700;
+    }
+    .stButton > button[kind="primary"] {
+        background-color: #B8292F;
+        color: #FFFFFF;
+        border: none;
+        border-radius: 10px;
+        font-weight: 600;
+    }
+    .stButton > button[kind="primary"]:hover {
+        background-color: #961E23;
+        color: #FFFFFF;
+    }
+    .banner-wrap {
+        position: relative;
+        width: 100%;
+        border-radius: 18px;
+        overflow: hidden;
+        margin-bottom: 18px;
+        box-shadow: 0 4px 14px rgba(74, 44, 32, 0.12);
+        border: 2px solid #EADBC8;
+    }
+    .banner-wrap img {
+        width: 100%;
+        max-height: 240px;
+        object-fit: cover;
+        display: block;
+    }
+    .banner-overlay {
+        background: linear-gradient(90deg, rgba(74, 44, 32, 0.88) 0%, rgba(184, 41, 47, 0.78) 60%, rgba(184, 41, 47, 0.35) 100%);
+        color: #FFFDF9;
+        padding: 16px 24px;
+    }
+    .banner-overlay h2 {
+        margin: 0;
+        font-size: 1.45rem;
+        color: #FFFDF9;
+    }
+    .banner-overlay p {
+        margin: 4px 0 0 0;
+        font-size: 0.92rem;
+        color: #FCECD2;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+logo_b64 = img_to_base64("logo.jpg")
+cover_b64 = img_to_base64("cover.jpg")
 
 with st.sidebar:
+    if logo_b64:
+        st.markdown(
+            f"""
+            <div style="text-align: center; margin-bottom: 12px;">
+                <img src="data:image/jpeg;base64,{logo_b64}"
+                     style="width: 118px; height: 118px; object-fit: cover; border-radius: 50%;
+                            border: 3px solid #B8292F; box-shadow: 0 3px 10px rgba(74,44,32,0.15);" />
+                <div style="font-weight: 700; font-size: 1.05rem; color: #B8292F; margin-top: 8px;">
+                    YOGURT GARDEN
+                </div>
+                <div style="font-size: 0.82rem; color: #6E4B3A;">
+                    Market & Competitor Tracker
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.divider()
+
     st.markdown("### Cài đặt API Key")
     apify_token = st.text_input(
         "Apify API Token",
@@ -12,9 +122,9 @@ with st.sidebar:
         placeholder="Để trống để xem dữ liệu mẫu...",
     )
 
-    st.markdown("### Fanpage Của Tôi (Benchmark)")
+    st.markdown("### Fanpage Của Quán (Benchmark)")
     my_page = st.text_input(
-        "Link Fanpage nhà",
+        "Link Fanpage quán",
         value="https://www.facebook.com/profile.php?id=61558845712653",
     )
 
@@ -22,14 +132,29 @@ with st.sidebar:
     competitors_raw = st.text_area(
         "Danh sách link Fanpage đối thủ (mỗi dòng 1 link)",
         value="https://www.facebook.com/lucasgreekyogurt\nhttps://www.facebook.com/suachuahylapbubble",
-        height=120,
+        height=115,
     )
 
     max_posts = st.slider("Số bài quét mỗi Page", min_value=5, max_value=50, value=15, step=5)
     run_btn = st.button("Quét & Phân Tích", type="primary", use_container_width=True)
 
-st.title("MARKET INTELLIGENCE - NGÀNH SỮA CHUA HY LẠP")
-st.caption("Theo dõi bài đăng, góc tiếp cận nội dung và mức độ tương tác của đối thủ trên Facebook")
+# Banner ảnh bìa đầu trang
+if cover_b64:
+    st.markdown(
+        f"""
+        <div class="banner-wrap">
+            <img src="data:image/jpeg;base64,{cover_b64}" />
+            <div class="banner-overlay">
+                <h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2>
+                <p>Hệ thống theo dõi đối thủ ngành Sữa Chua Hy Lạp, đo lường tương tác & phân tích góc nội dung</p>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+else:
+    st.title("YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE")
+    st.caption("Hệ thống theo dõi đối thủ ngành Sữa Chua Hy Lạp, đo lường tương tác & phân tích góc nội dung")
 
 competitor_list = [line.strip() for line in competitors_raw.splitlines() if line.strip()]
 
@@ -55,7 +180,7 @@ if df.empty:
 # Bộ lọc nhanh
 f1, f2 = st.columns(2)
 with f1:
-    role_filter = st.selectbox("Lọc Page Nhà / Đối Thủ", ["Tất cả", "Page Nhà", "Đối thủ"])
+    role_filter = st.selectbox("Lọc Page Quán / Đối Thủ", ["Tất cả", "Page Nhà", "Đối thủ"])
 with f2:
     topic_filter = st.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].unique().tolist()))
 
@@ -72,7 +197,11 @@ c2.metric("Tương tác TB / bài", f"{int(filtered_df['Tổng tương tác'].me
 c3.metric("Bài tương tác cao nhất", f"{int(filtered_df['Tổng tương tác'].max()):,}" if not filtered_df.empty else "0")
 c4.metric("Tổng lượt chia sẻ", f"{int(filtered_df['Shares'].sum()):,}" if not filtered_df.empty else "0")
 
-tab1, tab2, tab3 = st.tabs(["Bảng Xếp Hạng Bài Viết", "So Sánh Page Nhà vs Đối Thủ", "Phân Tích Góc Nội Dung"])
+st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+
+tab1, tab2, tab3 = st.tabs(["Bảng Xếp Hạng Bài Viết", "So Sánh Page Quán vs Đối Thủ", "Phân Tích Góc Nội Dung"])
+
+BRAND_COLORS = {"Page Nhà": "#B8292F", "Đối thủ": "#2E6F40"}
 
 with tab1:
     ranked_df = filtered_df.sort_values(by="Tổng tương tác", ascending=False).reset_index(drop=True)
@@ -97,9 +226,11 @@ with tab2:
         x="Page / Thương hiệu",
         y="Tổng tương tác",
         color="Phân loại",
+        color_discrete_map=BRAND_COLORS,
         text_auto=True,
-        title="Tương tác trung bình mỗi bài: Page Nhà vs Đối Thủ",
+        title="Tương tác trung bình mỗi bài: Page Quán vs Đối Thủ",
     )
+    fig_compare.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFDF9")
     st.plotly_chart(fig_compare, use_container_width=True)
 
 with tab3:
@@ -113,7 +244,9 @@ with tab3:
         x="Nhóm Nội Dung",
         y="Tuong_tac_TB",
         color="So_bai",
+        color_continuous_scale=["#F3C6C8", "#B8292F"],
         text_auto=True,
         title="Hiệu quả tương tác trung bình theo từng Nhóm Nội Dung",
     )
+    fig_topic.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFDF9")
     st.plotly_chart(fig_topic, use_container_width=True)
