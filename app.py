@@ -9,6 +9,7 @@ import streamlit as st
 st.set_page_config(page_title="Yogurt Garden - Market Intelligence", page_icon="🍓", layout="wide")
 BASE_DIR = Path(__file__).resolve().parent
 DATA_CACHE_FILE = BASE_DIR / "fb_market_cache.csv"
+COMP_LIST_FILE = BASE_DIR / "competitors_saved.txt"
 
 def load_img(names, keyword):
     for n in names:
@@ -89,6 +90,7 @@ def detect_media_info(item):
     return fmt, views, dur_str, direct_media_url
 
 DEFAULT_COMPETITORS = [
+    "https://www.facebook.com/phelaxinchao",
     "https://www.facebook.com/lucasgreekyogurt",
     "https://www.facebook.com/suachuahylapbubble",
     "https://www.facebook.com/viethealthy",
@@ -118,22 +120,53 @@ DEFAULT_COMPETITORS = [
     "https://www.facebook.com/suachuaoat.granola",
     "https://www.facebook.com/yogurtcraft.vn",
     "https://www.facebook.com/suachua.vanphong",
-    "https://www.facebook.com/sweethealthy.hn",
 ]
+
+def normalize_url(u: str) -> str:
+    s = (u or "").strip()
+    if not s:
+        return ""
+    if not s.startswith("http://") and not s.startswith("https://"):
+        s = "https://" + s
+    return s.rstrip("/")
+
+def load_persisted_competitors() -> list:
+    if COMP_LIST_FILE.exists():
+        try:
+            items = [normalize_url(ln) for ln in COMP_LIST_FILE.read_text(encoding="utf-8").splitlines() if normalize_url(ln)]
+            if items:
+                return items[:30]
+        except Exception:
+            pass
+    return [normalize_url(u) for u in DEFAULT_COMPETITORS[:30]]
+
+def save_persisted_competitors(urls: list) -> None:
+    clean = []
+    seen = set()
+    for u in urls:
+        nu = normalize_url(u)
+        if nu and nu.lower() not in seen:
+            seen.add(nu.lower())
+            clean.append(nu)
+    clean = clean[:30]
+    try:
+        COMP_LIST_FILE.write_text("\n".join(clean) + ("\n" if clean else ""), encoding="utf-8")
+    except Exception:
+        pass
 
 def normalize_uploaded_df(raw_df, my_page, days_back, min_engagement):
     if raw_df is None or raw_df.empty:
         return pd.DataFrame()
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days_back)
-    default_page_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
-    my_norm = default_page_url.rstrip("/").lower()
+    default_page_url = normalize_url(my_page) or "https://www.facebook.com/profile.php?id=61558845712653"
+    my_norm = default_page_url.lower()
     rows = []
     for _, r in raw_df.iterrows():
         pdt = parse_dt(r.get("Ngày đăng") or r.get("time") or r.get("timestamp") or r.get("date"))
         if pdt is not None and pdt < cutoff:
             continue
-        purl = str(r.get("Link Page") or r.get("pageUrl") or r.get("facebookUrl") or default_page_url).strip().rstrip("/")
+        purl = normalize_url(str(r.get("Link Page") or r.get("pageUrl") or r.get("facebookUrl") or default_page_url))
         brand = str(r.get("Page / Thương hiệu") or r.get("pageName") or purl)
         role = str(r.get("Phân loại") or ("Page Nhà" if purl.lower() == my_norm or "yogurt garden" in brand.lower() else "Đối thủ"))
         txt = str(r.get("Nội dung / Phụ đề") or r.get("text") or r.get("caption") or r.get("description") or "")
@@ -167,7 +200,7 @@ def normalize_uploaded_df(raw_df, my_page, days_back, min_engagement):
 def get_sample_df(my_page, days_back, min_engagement):
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days_back)
-    default_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
+    default_url = normalize_url(my_page) or "https://www.facebook.com/profile.php?id=61558845712653"
     sample = [
         (0, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Video / Reels", "Công thức & Hương vị mới", "[Reels] Cận cảnh múc thìa sữa chua Hy Lạp dâu tây & hồng lê dẻo quánh sánh mịn", 12400, "24s", 245, 34, 21),
         (1, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Hình ảnh", "Ưu đãi & Combo bán hàng", "Menu hũ Greek Yogurt ăn xế văn phòng, tặng kèm topping hạt dinh dưỡng", 0, "-", 180, 22, 14),
@@ -195,15 +228,16 @@ def call_apify_api(my_page, comp_urls, token, max_posts, days_back, min_engageme
     cutoff = now - timedelta(days=days_back)
     all_pages = []
     if my_page.strip():
-        all_pages.append((my_page.strip(), "Page Nhà"))
+        all_pages.append((normalize_url(my_page), "Page Nhà"))
     for u in comp_urls[:30]:
-        if u.strip():
-            all_pages.append((u.strip(), "Đối thủ"))
+        nu = normalize_url(u)
+        if nu:
+            all_pages.append((nu, "Đối thủ"))
     if not all_pages:
         return pd.DataFrame(), "Chưa chọn Page nào"
 
     url = f"https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items?token={token.strip()}"
-    role_map = {p.rstrip("/"): r for p, r in all_pages}
+    role_map = {p.lower(): r for p, r in all_pages}
     payload = {
         "startUrls": [{"url": p} for p, _ in all_pages],
         "resultsLimit": max_posts,
@@ -218,7 +252,7 @@ def call_apify_api(my_page, comp_urls, token, max_posts, days_back, min_engageme
         pdt = parse_dt(item.get("time") or item.get("timestamp"))
         if pdt is None or pdt < cutoff:
             continue
-        purl = (item.get("pageUrl") or item.get("facebookUrl") or "").rstrip("/")
+        purl = normalize_url(str(item.get("pageUrl") or item.get("facebookUrl") or ""))
         txt = item.get("text") or item.get("caption") or item.get("description") or ""
         fmt, views, dur_str, _ = detect_media_info(item)
         lk = int(item.get("likes") or 0)
@@ -228,7 +262,7 @@ def call_apify_api(my_page, comp_urls, token, max_posts, days_back, min_engageme
         if total_eng < min_engagement:
             continue
         rows.append({
-            "Phân loại": role_map.get(purl, "Đối thủ"),
+            "Phân loại": role_map.get(purl.lower(), "Đối thủ"),
             "Định dạng": fmt,
             "Page / Thương hiệu": item.get("pageName") or purl,
             "Link Page": purl,
@@ -271,6 +305,50 @@ div[data-testid="stMetricValue"] { color: #B8292F !important; font-weight: 700; 
 logo_b64, logo_mime = load_img(["logo.jpg", "logo.png", "logo.jpeg", "logo.webp"], "logo")
 cover_b64, cover_mime = load_img(["cover.jpg", "cover.png", "cover.jpeg", "cover.webp"], "cover")
 
+if "competitor_urls" not in st.session_state:
+    st.session_state["competitor_urls"] = load_persisted_competitors()
+
+def handle_add_competitors():
+    raw_new = st.session_state.get("new_comp_input", "")
+    candidates = []
+    for part in raw_new.replace(",", "\n").splitlines():
+        nu = normalize_url(part)
+        if nu:
+            candidates.append(nu)
+    if candidates:
+        current = list(st.session_state.get("competitor_urls", []))
+        existing_lower = {u.lower() for u in current}
+        added = 0
+        for c in candidates:
+            if c.lower() not in existing_lower and len(current) < 30:
+                current.append(c)
+                existing_lower.add(c.lower())
+                added += 1
+        st.session_state["competitor_urls"] = current
+        save_persisted_competitors(current)
+        st.session_state["comp_editor_text"] = "\n".join(current)
+        st.session_state["new_comp_input"] = ""
+        st.session_state["comp_feedback"] = f"Đã thêm {added} đối thủ và lưu danh sách ({len(current)}/30 Page)."
+    else:
+        st.session_state["comp_feedback"] = "Vui lòng nhập link Fanpage đối thủ trước khi bấm Thêm."
+
+def handle_save_editor():
+    edited_raw = st.session_state.get("comp_editor_text", "")
+    parsed = []
+    seen = set()
+    for ln in edited_raw.splitlines():
+        nu = normalize_url(ln)
+        if nu and nu.lower() not in seen and len(parsed) < 30:
+            seen.add(nu.lower())
+            parsed.append(nu)
+    st.session_state["competitor_urls"] = parsed
+    save_persisted_competitors(parsed)
+    st.session_state["comp_editor_text"] = "\n".join(parsed)
+    st.session_state["comp_feedback"] = f"Đã lưu {len(parsed)} Fanpage đối thủ vào danh sách."
+
+if "comp_editor_text" not in st.session_state:
+    st.session_state["comp_editor_text"] = "\n".join(st.session_state["competitor_urls"])
+
 secret_token = ""
 try:
     secret_token = str(st.secrets.get("APIFY_TOKEN", "") or "")
@@ -293,7 +371,22 @@ with st.sidebar:
     if data_mode == "Gọi API Apify trực tiếp (tốn token)":
         token_override = st.text_input("Apify API Token", value=secret_token, type="password", placeholder="Dán token khi cần gọi API...")
     my_page = st.text_input("Link Fanpage quán", value="https://www.facebook.com/profile.php?id=61558845712653")
-    comp_raw = st.text_area("30 Fanpage đối thủ đang hoạt động (mỗi dòng 1 link)", value="\n".join(DEFAULT_COMPETITORS), height=165)
+    st.markdown("### Thêm & Lưu Đối Thủ (Tối đa 30)")
+    st.text_input(
+        "Bổ sung link đối thủ mới (1 hoặc nhiều link, cách nhau dòng/dấu phẩy)",
+        key="new_comp_input",
+        placeholder="https://www.facebook.com/phelaxinchao",
+    )
+    b_col1, b_col2 = st.columns(2)
+    b_col1.button("Thêm & Lưu", on_click=handle_add_competitors, use_container_width=True)
+    b_col2.button("Lưu Danh Sách", on_click=handle_save_editor, use_container_width=True)
+    if st.session_state.get("comp_feedback"):
+        st.caption(st.session_state["comp_feedback"])
+    st.text_area(
+        f"Danh sách đối thủ đã lưu ({len(st.session_state['competitor_urls'])}/30)",
+        key="comp_editor_text",
+        height=165,
+    )
     days_back = st.selectbox("Khung thời gian quét", [7, 14, 30], index=0, format_func=lambda d: f"{d} ngày gần nhất")
     min_engagement = st.number_input("Tương tác tối thiểu / bài", min_value=0, max_value=500, value=1, step=1)
     max_posts = st.slider("Số bài & video tối đa / Page", 5, 30, 10, 5)
@@ -302,10 +395,10 @@ with st.sidebar:
 if cover_b64:
     st.markdown(f'<div class="cover-box"><img src="data:{cover_mime};base64,{cover_b64}" /></div>', unsafe_allow_html=True)
 
-st.markdown('<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Chế độ tiết kiệm token · Ưu tiên Cache/File có sẵn trước khi gọi API</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Tự lưu danh sách đối thủ · Chế độ tiết kiệm token & bóc tách bài/video</p></div>', unsafe_allow_html=True)
 
 effective_token = token_override.strip() or secret_token.strip()
-comp_list = [x.strip() for x in comp_raw.splitlines() if x.strip()][:30]
+comp_list = [normalize_url(x) for x in st.session_state.get("comp_editor_text", "").splitlines() if normalize_url(x)][:30]
 
 if "saved_df" not in st.session_state:
     if DATA_CACHE_FILE.exists():
