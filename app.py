@@ -10,15 +10,27 @@ st.set_page_config(
     layout="wide",
 )
 
-
-def img_to_base64(path: str) -> str:
-    p = Path(path)
-    if not p.exists():
-        return ""
-    return base64.b64encode(p.read_bytes()).decode("utf-8")
+BASE_DIR = Path(__file__).resolve().parent
 
 
-# CSS đồng bộ màu sắc theo logo & ảnh bìa quán (Kem ấm #FAF5EA, Đỏ dâu #B8292F, Nâu đậm #4A2C20)
+def find_image_base64(candidates: list[str]) -> tuple[str, str]:
+    """Tìm file ảnh đầu tiên tồn tại theo danh sách tên ứng viên, trả về (base64, mime_type)."""
+    for name in candidates:
+        p = BASE_DIR / name
+        if p.exists() and p.is_file():
+            ext = p.suffix.lower()
+            mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+            return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
+    # Dự phòng: tự tìm bất kỳ file nào chứa 'logo' hoặc 'cover'
+    prefix = "logo" if "logo" in "".join(candidates).lower() else "cover"
+    for p in BASE_DIR.iterdir():
+        if p.is_file() and prefix in p.stem.lower() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
+            ext = p.suffix.lower()
+            mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+            return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
+    return "", "image/jpeg"
+
+
 st.markdown(
     """
     <style>
@@ -57,34 +69,37 @@ st.markdown(
         background-color: #961E23;
         color: #FFFFFF;
     }
-    .banner-wrap {
-        position: relative;
+    .cover-box {
         width: 100%;
         border-radius: 18px;
         overflow: hidden;
-        margin-bottom: 18px;
-        box-shadow: 0 4px 14px rgba(74, 44, 32, 0.12);
         border: 2px solid #EADBC8;
+        box-shadow: 0 4px 14px rgba(74, 44, 32, 0.12);
+        margin-bottom: 12px;
+        background: #FFFDF9;
     }
-    .banner-wrap img {
+    .cover-box img {
         width: 100%;
-        max-height: 240px;
+        max-height: 250px;
         object-fit: cover;
+        object-position: center;
         display: block;
     }
-    .banner-overlay {
-        background: linear-gradient(90deg, rgba(74, 44, 32, 0.88) 0%, rgba(184, 41, 47, 0.78) 60%, rgba(184, 41, 47, 0.35) 100%);
+    .title-bar {
+        background: linear-gradient(90deg, #4A2C20 0%, #B8292F 100%);
         color: #FFFDF9;
-        padding: 16px 24px;
+        padding: 14px 20px;
+        border-radius: 14px;
+        margin-bottom: 16px;
     }
-    .banner-overlay h2 {
+    .title-bar h2 {
         margin: 0;
-        font-size: 1.45rem;
+        font-size: 1.35rem;
         color: #FFFDF9;
     }
-    .banner-overlay p {
+    .title-bar p {
         margin: 4px 0 0 0;
-        font-size: 0.92rem;
+        font-size: 0.9rem;
         color: #FCECD2;
     }
     </style>
@@ -92,15 +107,15 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-logo_b64 = img_to_base64("logo.jpg")
-cover_b64 = img_to_base64("cover.jpg")
+logo_b64, logo_mime = find_image_base64(["logo.jpg", "logo.png", "logo.jpeg", "logo.webp"])
+cover_b64, cover_mime = find_image_base64(["cover.jpg", "cover.png", "cover.jpeg", "cover.webp"])
 
 with st.sidebar:
     if logo_b64:
         st.markdown(
             f"""
             <div style="text-align: center; margin-bottom: 12px;">
-                <img src="data:image/jpeg;base64,{logo_b64}"
+                <img src="data:{logo_mime};base64,{logo_b64}"
                      style="width: 118px; height: 118px; object-fit: cover; border-radius: 50%;
                             border: 3px solid #B8292F; box-shadow: 0 3px 10px rgba(74,44,32,0.15);" />
                 <div style="font-weight: 700; font-size: 1.05rem; color: #B8292F; margin-top: 8px;">
@@ -138,115 +153,22 @@ with st.sidebar:
     max_posts = st.slider("Số bài quét mỗi Page", min_value=5, max_value=50, value=15, step=5)
     run_btn = st.button("Quét & Phân Tích", type="primary", use_container_width=True)
 
-# Banner ảnh bìa đầu trang
 if cover_b64:
     st.markdown(
         f"""
-        <div class="banner-wrap">
-            <img src="data:image/jpeg;base64,{cover_b64}" />
-            <div class="banner-overlay">
-                <h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2>
-                <p>Hệ thống theo dõi đối thủ ngành Sữa Chua Hy Lạp, đo lường tương tác & phân tích góc nội dung</p>
-            </div>
+        <div class="cover-box">
+            <img src="data:{cover_mime};base64,{cover_b64}" alt="Ảnh bìa Yogurt Garden" />
         </div>
         """,
         unsafe_allow_html=True,
     )
-else:
-    st.title("YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE")
-    st.caption("Hệ thống theo dõi đối thủ ngành Sữa Chua Hy Lạp, đo lường tương tác & phân tích góc nội dung")
 
-competitor_list = [line.strip() for line in competitors_raw.splitlines() if line.strip()]
-
-if "fb_df" not in st.session_state or run_btn:
-    with st.spinner("Đang thu thập và phân tích dữ liệu bài viết..."):
-        try:
-            st.session_state["fb_df"] = fetch_facebook_posts(
-                my_page_url=my_page,
-                competitor_urls=competitor_list,
-                apify_token=apify_token,
-                max_posts=max_posts,
-            )
-        except Exception as e:
-            st.error(f"Lỗi khi lấy dữ liệu: {e}")
-            st.session_state["fb_df"] = fetch_facebook_posts(my_page, competitor_list, "", max_posts)
-
-df = st.session_state["fb_df"]
-
-if df.empty:
-    st.warning("Chưa có dữ liệu bài viết. Hãy kiểm tra lại đường link Fanpage hoặc API Token.")
-    st.stop()
-
-# Bộ lọc nhanh
-f1, f2 = st.columns(2)
-with f1:
-    role_filter = st.selectbox("Lọc Page Quán / Đối Thủ", ["Tất cả", "Page Nhà", "Đối thủ"])
-with f2:
-    topic_filter = st.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].unique().tolist()))
-
-filtered_df = df.copy()
-if role_filter != "Tất cả":
-    filtered_df = filtered_df[filtered_df["Phân loại"] == role_filter]
-if topic_filter != "Tất cả":
-    filtered_df = filtered_df[filtered_df["Nhóm Nội Dung"] == topic_filter]
-
-# 4 thẻ chỉ số KPI
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Tổng bài viết quét được", f"{len(filtered_df)} bài")
-c2.metric("Tương tác TB / bài", f"{int(filtered_df['Tổng tương tác'].mean()):,}" if not filtered_df.empty else "0")
-c3.metric("Bài tương tác cao nhất", f"{int(filtered_df['Tổng tương tác'].max()):,}" if not filtered_df.empty else "0")
-c4.metric("Tổng lượt chia sẻ", f"{int(filtered_df['Shares'].sum()):,}" if not filtered_df.empty else "0")
-
-st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
-
-tab1, tab2, tab3 = st.tabs(["Bảng Xếp Hạng Bài Viết", "So Sánh Page Quán vs Đối Thủ", "Phân Tích Góc Nội Dung"])
-
-BRAND_COLORS = {"Page Nhà": "#B8292F", "Đối thủ": "#2E6F40"}
-
-with tab1:
-    ranked_df = filtered_df.sort_values(by="Tổng tương tác", ascending=False).reset_index(drop=True)
-    ranked_df.index += 1
-    st.dataframe(
-        ranked_df,
-        use_container_width=True,
-        column_config={
-            "Link Page": st.column_config.LinkColumn("Link Page", display_text="Mở Page"),
-            "Link bài viết": st.column_config.LinkColumn("Bài gốc", display_text="Xem bài"),
-        },
-    )
-
-with tab2:
-    summary_page = (
-        filtered_df.groupby(["Page / Thương hiệu", "Phân loại"], as_index=False)[["Likes", "Comments", "Shares", "Tổng tương tác"]]
-        .mean()
-        .round(1)
-    )
-    fig_compare = px.bar(
-        summary_page,
-        x="Page / Thương hiệu",
-        y="Tổng tương tác",
-        color="Phân loại",
-        color_discrete_map=BRAND_COLORS,
-        text_auto=True,
-        title="Tương tác trung bình mỗi bài: Page Quán vs Đối Thủ",
-    )
-    fig_compare.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFDF9")
-    st.plotly_chart(fig_compare, use_container_width=True)
-
-with tab3:
-    topic_perf = (
-        filtered_df.groupby("Nhóm Nội Dung", as_index=False)
-        .agg(So_bai=("Nội dung bài đăng", "count"), Tuong_tac_TB=("Tổng tương tác", "mean"))
-        .round(1)
-    )
-    fig_topic = px.bar(
-        topic_perf,
-        x="Nhóm Nội Dung",
-        y="Tuong_tac_TB",
-        color="So_bai",
-        color_continuous_scale=["#F3C6C8", "#B8292F"],
-        text_auto=True,
-        title="Hiệu quả tương tác trung bình theo từng Nhóm Nội Dung",
-    )
-    fig_topic.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFDF9")
-    st.plotly_chart(fig_topic, use_container_width=True)
+st.markdown(
+    """
+    <div class="title-bar">
+        <h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2>
+        <p>Hệ thống theo dõi đối thủ ngành Sữa Chua Hy Lạp, đo lường tương tác & phân tích góc nội dung</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
