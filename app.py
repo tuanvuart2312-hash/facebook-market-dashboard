@@ -8,6 +8,7 @@ import streamlit as st
 
 st.set_page_config(page_title="Yogurt Garden - Market Intelligence", page_icon="🍓", layout="wide")
 BASE_DIR = Path(__file__).resolve().parent
+DATA_CACHE_FILE = BASE_DIR / "fb_market_cache.csv"
 
 def load_img(names, keyword):
     for n in names:
@@ -120,7 +121,76 @@ DEFAULT_COMPETITORS = [
     "https://www.facebook.com/sweethealthy.hn",
 ]
 
-def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
+def normalize_uploaded_df(raw_df, my_page, days_back, min_engagement):
+    if raw_df is None or raw_df.empty:
+        return pd.DataFrame()
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days_back)
+    default_page_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
+    my_norm = default_page_url.rstrip("/").lower()
+    rows = []
+    for _, r in raw_df.iterrows():
+        pdt = parse_dt(r.get("Ngày đăng") or r.get("time") or r.get("timestamp") or r.get("date"))
+        if pdt is not None and pdt < cutoff:
+            continue
+        purl = str(r.get("Link Page") or r.get("pageUrl") or r.get("facebookUrl") or default_page_url).strip().rstrip("/")
+        brand = str(r.get("Page / Thương hiệu") or r.get("pageName") or purl)
+        role = str(r.get("Phân loại") or ("Page Nhà" if purl.lower() == my_norm or "yogurt garden" in brand.lower() else "Đối thủ"))
+        txt = str(r.get("Nội dung / Phụ đề") or r.get("text") or r.get("caption") or r.get("description") or "")
+        fmt = str(r.get("Định dạng") or ("Video / Reels" if (r.get("isVideo") or r.get("videoUrl") or int(r.get("Views Video") or r.get("viewsCount") or 0) > 0) else "Hình ảnh"))
+        views = int(r.get("Views Video") or r.get("viewsCount") or r.get("videoViewCount") or 0)
+        dur = str(r.get("Thời lượng") or "-")
+        lk = int(r.get("Likes") or r.get("likes") or 0)
+        cm = int(r.get("Comments") or r.get("comments") or 0)
+        sh = int(r.get("Shares") or r.get("shares") or 0)
+        total_eng = int(r.get("Tổng tương tác") if pd.notna(r.get("Tổng tương tác")) else (lk + cm + sh))
+        if total_eng < min_engagement:
+            continue
+        rows.append({
+            "Phân loại": role,
+            "Định dạng": fmt,
+            "Page / Thương hiệu": brand,
+            "Link Page": purl,
+            "Nhóm Nội Dung": str(r.get("Nhóm Nội Dung") or get_topic(txt)),
+            "Nội dung / Phụ đề": txt[:160] + ("..." if len(txt) > 160 else ""),
+            "Views Video": views,
+            "Thời lượng": dur,
+            "Likes": lk,
+            "Comments": cm,
+            "Shares": sh,
+            "Tổng tương tác": total_eng,
+            "Ngày đăng": pdt.strftime("%Y-%m-%d") if pdt else str(r.get("Ngày đăng") or now.strftime("%Y-%m-%d"))[:10],
+            "Link gốc": str(r.get("Link gốc") or r.get("url") or purl),
+        })
+    return pd.DataFrame(rows)
+
+def get_sample_df(my_page, days_back, min_engagement):
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days_back)
+    default_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
+    sample = [
+        (0, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Video / Reels", "Công thức & Hương vị mới", "[Reels] Cận cảnh múc thìa sữa chua Hy Lạp dâu tây & hồng lê dẻo quánh sánh mịn", 12400, "24s", 245, 34, 21),
+        (1, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Hình ảnh", "Ưu đãi & Combo bán hàng", "Menu hũ Greek Yogurt ăn xế văn phòng, tặng kèm topping hạt dinh dưỡng", 0, "-", 180, 22, 14),
+        (1, "Đối thủ", "Lucas Greek Yogurt Vietnam", "https://www.facebook.com/lucasgreekyogurt", "Video / Reels", "Dinh dưỡng & Quy trình", "[Video] Quy trình ủ tách whey 72h chuẩn vị Hy Lạp, giữ trọn đạm tự nhiên", 38500, "45s", 520, 74, 49),
+        (2, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Video / Reels", "Công thức & Hương vị mới", "[Reels] ASMR đổ mật ong hoa nhãn lên hũ Greek Yogurt mix granola trái cây", 29100, "19s", 410, 51, 33),
+        (3, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Hình ảnh", "Công thức & Hương vị mới", "Bộ ảnh 4 vị sữa chua Hy Lạp trái cây nhiệt đới mới lên kệ tuần này", 0, "-", 290, 38, 18),
+        (4, "Đối thủ", "Việt Healthy", "https://www.facebook.com/viethealthy", "Hình ảnh", "Ưu đãi & Combo bán hàng", "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước", 0, "-", 275, 31, 19),
+        (5, "Đối thủ", "Sữa chua dẻo Ting Tong", "https://www.facebook.com/suachuadeotingtong", "Video / Reels", "Thương hiệu & Đời sống", "[Reels] Một ngày bán 500 phần sữa chua dẻo cacao & matcha tại cửa hàng", 18900, "32s", 315, 42, 27),
+    ]
+    rows = []
+    for d_ago, role, brand, purl, fmt, topic, txt, views, dur, lk, cm, sh in sample:
+        pdt = now - timedelta(days=d_ago)
+        total_eng = lk + cm + sh
+        if pdt >= cutoff and total_eng >= min_engagement:
+            rows.append({
+                "Phân loại": role, "Định dạng": fmt, "Page / Thương hiệu": brand, "Link Page": purl,
+                "Nhóm Nội Dung": topic, "Nội dung / Phụ đề": txt, "Views Video": views, "Thời lượng": dur,
+                "Likes": lk, "Comments": cm, "Shares": sh, "Tổng tương tác": total_eng,
+                "Ngày đăng": pdt.strftime("%Y-%m-%d"), "Link gốc": purl,
+            })
+    return pd.DataFrame(rows)
+
+def call_apify_api(my_page, comp_urls, token, max_posts, days_back, min_engagement):
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days_back)
     all_pages = []
@@ -131,31 +201,6 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
             all_pages.append((u.strip(), "Đối thủ"))
     if not all_pages:
         return pd.DataFrame(), "Chưa chọn Page nào"
-
-    if not token.strip():
-        default_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
-        sample = [
-            (0, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Video / Reels", "Công thức & Hương vị mới", "[Reels] Cận cảnh múc thìa sữa chua Hy Lạp dâu tây & hồng lê dẻo quánh sánh mịn", 12400, "24s", 245, 34, 21),
-            (1, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Hình ảnh", "Ưu đãi & Combo bán hàng", "Menu hũ Greek Yogurt ăn xế văn phòng, tặng kèm topping hạt dinh dưỡng", 0, "-", 180, 22, 14),
-            (1, "Đối thủ", "Lucas Greek Yogurt Vietnam", "https://www.facebook.com/lucasgreekyogurt", "Video / Reels", "Dinh dưỡng & Quy trình", "[Video] Quy trình ủ tách whey 72h chuẩn vị Hy Lạp, giữ trọn đạm tự nhiên", 38500, "45s", 520, 74, 49),
-            (2, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Video / Reels", "Công thức & Hương vị mới", "[Reels] ASMR đổ mật ong hoa nhãn lên hũ Greek Yogurt mix granola trái cây", 29100, "19s", 410, 51, 33),
-            (3, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Hình ảnh", "Công thức & Hương vị mới", "Bộ ảnh 4 vị sữa chua Hy Lạp trái cây nhiệt đới mới lên kệ tuần này", 0, "-", 290, 38, 18),
-            (4, "Đối thủ", "Việt Healthy", "https://www.facebook.com/viethealthy", "Hình ảnh", "Ưu đãi & Combo bán hàng", "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước", 0, "-", 275, 31, 19),
-            (5, "Đối thủ", "Sữa chua dẻo Ting Tong", "https://www.facebook.com/suachuadeotingtong", "Video / Reels", "Thương hiệu & Đời sống", "[Reels] Một ngày bán 500 phần sữa chua dẻo cacao & matcha tại cửa hàng", 18900, "32s", 315, 42, 27),
-        ]
-        rows = []
-        for d_ago, role, brand, purl, fmt, topic, txt, views, dur, lk, cm, sh in sample:
-            pdt = now - timedelta(days=d_ago)
-            total_eng = lk + cm + sh
-            if pdt >= cutoff and total_eng >= min_engagement:
-                rows.append({
-                    "Phân loại": role, "Định dạng": fmt, "Page / Thương hiệu": brand, "Link Page": purl,
-                    "Nhóm Nội Dung": topic, "Nội dung / Phụ đề": txt, "Views Video": views, "Thời lượng": dur,
-                    "Likes": lk, "Comments": cm, "Shares": sh, "Tổng tương tác": total_eng,
-                    "Ngày đăng": pdt.strftime("%Y-%m-%d"), "Link gốc": purl,
-                })
-        status = f"DỮ LIỆU MẪU (Chưa tìm thấy APIFY_TOKEN trong Secrets) · Quét {days_back} ngày gần nhất"
-        return pd.DataFrame(rows), status
 
     url = f"https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items?token={token.strip()}"
     role_map = {p.rstrip("/"): r for p, r in all_pages}
@@ -198,13 +243,14 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
             "Ngày đăng": pdt.strftime("%Y-%m-%d"),
             "Link gốc": item.get("url") or purl,
         })
+    out_df = pd.DataFrame(rows)
+    try:
+        out_df.to_csv(DATA_CACHE_FILE, index=False, encoding="utf-8-sig")
+    except Exception:
+        pass
     vn_time = (now + timedelta(hours=7)).strftime("%H:%M:%S %d/%m/%Y")
-    status = f"DỮ LIỆU THẬT TỪ APIFY (Auto Secrets) · Cập nhật lúc {vn_time} · Lọc {days_back} ngày ({len(rows)}/{len(raw_items)} mục đạt chuẩn)"
-    return pd.DataFrame(rows), status
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def cached_fetch(my_page, comp_tuple, token, max_posts, days_back, min_engagement, bucket):
-    return get_data(my_page, list(comp_tuple), token, max_posts, days_back, min_engagement)
+    status = f"ĐÃ CÀO MỚI TỪ API VÀ LƯU CACHE (0 tốn token cho các lần lọc/xem lại) · Lúc {vn_time} · {len(rows)}/{len(raw_items)} mục đạt chuẩn"
+    return out_df, status
 
 st.markdown("""
 <style>
@@ -235,49 +281,85 @@ with st.sidebar:
     if logo_b64:
         st.markdown(f'<div style="text-align:center;margin-bottom:10px;"><img src="data:{logo_mime};base64,{logo_b64}" style="width:110px;height:110px;object-fit:cover;border-radius:50%;border:3px solid #B8292F;"/><div style="font-weight:700;color:#B8292F;margin-top:6px;">YOGURT GARDEN</div></div>', unsafe_allow_html=True)
         st.divider()
-    if secret_token:
-        st.success("Đã tự kết nối APIFY_TOKEN từ Secrets")
-    token_override = st.text_input("Apify API Token (tùy chọn ghi đè)", type="password", placeholder="Đã tự lấy từ Secrets nếu cấu hình...")
+    data_mode = st.radio(
+        "Chế độ tiết kiệm token",
+        ["Cache / File có sẵn (0 token)", "Tải file CSV/JSON xuất tay (0 token)", "Gọi API Apify trực tiếp (tốn token)"],
+        index=0,
+    )
+    uploaded_file = None
+    if data_mode == "Tải file CSV/JSON xuất tay (0 token)":
+        uploaded_file = st.file_uploader("Chọn file CSV hoặc JSON", type=["csv", "json"])
+    token_override = ""
+    if data_mode == "Gọi API Apify trực tiếp (tốn token)":
+        token_override = st.text_input("Apify API Token", value=secret_token, type="password", placeholder="Dán token khi cần gọi API...")
     my_page = st.text_input("Link Fanpage quán", value="https://www.facebook.com/profile.php?id=61558845712653")
-    comp_raw = st.text_area("30 Fanpage đối thủ đang hoạt động (mỗi dòng 1 link)", value="\n".join(DEFAULT_COMPETITORS), height=190)
+    comp_raw = st.text_area("30 Fanpage đối thủ đang hoạt động (mỗi dòng 1 link)", value="\n".join(DEFAULT_COMPETITORS), height=165)
     days_back = st.selectbox("Khung thời gian quét", [7, 14, 30], index=0, format_func=lambda d: f"{d} ngày gần nhất")
-    refresh_hours = st.selectbox("Chu kỳ tự cập nhật API", [1, 3, 6, 12, 24], index=1, format_func=lambda h: f"Tự làm mới mỗi {h} giờ")
-    min_engagement = st.number_input("Tương tác tối thiểu / bài (lọc page chết)", min_value=0, max_value=500, value=1, step=1)
-    max_posts = st.slider("Số bài & video tối đa / Page", 5, 50, 15, 5)
-    run_btn = st.button("Ép Quét Mới Ngay", type="primary", use_container_width=True)
+    min_engagement = st.number_input("Tương tác tối thiểu / bài", min_value=0, max_value=500, value=1, step=1)
+    max_posts = st.slider("Số bài & video tối đa / Page", 5, 30, 10, 5)
+    run_btn = st.button("Cập Nhật / Quét Dữ Liệu", type="primary", use_container_width=True)
 
 if cover_b64:
     st.markdown(f'<div class="cover-box"><img src="data:{cover_mime};base64,{cover_b64}" /></div>', unsafe_allow_html=True)
 
-st.markdown('<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Auto cập nhật API qua Streamlit Secrets · Theo dõi 30 Fanpage đối thủ & Video/Reels</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Chế độ tiết kiệm token · Ưu tiên Cache/File có sẵn trước khi gọi API</p></div>', unsafe_allow_html=True)
 
 effective_token = token_override.strip() or secret_token.strip()
 comp_list = [x.strip() for x in comp_raw.splitlines() if x.strip()][:30]
-if run_btn:
-    st.cache_data.clear()
 
-time_bucket = int(datetime.now(timezone.utc).timestamp() // (refresh_hours * 3600))
-with st.spinner("Đang đồng bộ và lọc dữ liệu từ Facebook..."):
+if "saved_df" not in st.session_state:
+    if DATA_CACHE_FILE.exists():
+        try:
+            st.session_state["saved_df"] = pd.read_csv(DATA_CACHE_FILE)
+            st.session_state["saved_msg"] = "ĐANG DÙNG FILE CACHE LƯU SẴN TRÊN SERVER (0 tốn token)"
+        except Exception:
+            st.session_state["saved_df"] = get_sample_df(my_page, days_back, min_engagement)
+            st.session_state["saved_msg"] = "ĐANG DÙNG DỮ LIỆU MẪU NỘI BỘ (0 tốn token)"
+    else:
+        st.session_state["saved_df"] = get_sample_df(my_page, days_back, min_engagement)
+        st.session_state["saved_msg"] = "ĐANG DÙNG DỮ LIỆU MẪU NỘI BỘ (0 tốn token)"
+
+if data_mode == "Tải file CSV/JSON xuất tay (0 token)" and uploaded_file is not None:
     try:
-        df, status_text = cached_fetch(my_page, tuple(comp_list), effective_token, max_posts, days_back, min_engagement, time_bucket)
+        if uploaded_file.name.lower().endswith(".csv"):
+            raw_up = pd.read_csv(uploaded_file)
+        else:
+            raw_up = pd.read_json(uploaded_file)
+        norm_up = normalize_uploaded_df(raw_up, my_page, days_back, min_engagement)
+        st.session_state["saved_df"] = norm_up
+        st.session_state["saved_msg"] = f"ĐÃ NẠP TỪ FILE {uploaded_file.name} (0 tốn token)"
     except Exception as e:
-        st.error(f"Lỗi kết nối Apify API: {e}")
-        df, status_text = get_data(my_page, comp_list, "", max_posts, days_back, min_engagement)
-        status_text += " (Dự phòng do lỗi API)"
+        st.error(f"Lỗi đọc file tải lên: {e}")
 
-if "DỮ LIỆU MẪU" in status_text or "Dự phòng" in status_text:
+if run_btn and data_mode == "Gọi API Apify trực tiếp (tốn token)":
+    if not effective_token:
+        st.warning("Chưa có Apify API Token nên hệ thống giữ dữ liệu cũ (0 tốn token).")
+    else:
+        with st.spinner("Đang gọi API Apify và lưu cache cục bộ..."):
+            try:
+                api_df, api_msg = call_apify_api(my_page, comp_list, effective_token, max_posts, days_back, min_engagement)
+                st.session_state["saved_df"] = api_df
+                st.session_state["saved_msg"] = api_msg
+            except Exception as e:
+                st.error(f"Lỗi gọi API ({e}). Đang giữ dữ liệu cũ để tránh gọi lặp tốn token.")
+elif run_btn and data_mode != "Gọi API Apify trực tiếp (tốn token)":
+    st.session_state["saved_msg"] = "ĐÃ LÀM MỚI TỪ BỘ NHỚ / FILE CÓ SẴN (0 tốn token)"
+
+df = st.session_state.get("saved_df", pd.DataFrame())
+status_text = st.session_state.get("saved_msg", "CHẾ ĐỘ TIẾT KIỆM TOKEN")
+if "0 tốn token" in status_text:
     st.info(status_text)
 else:
     st.success(status_text)
 
 if df.empty:
-    st.warning("Không có bài đăng hoặc video nào đạt mức tương tác trong khung thời gian đã chọn.")
+    st.warning("Chưa có dữ liệu bài đăng hoặc video nào khớp điều kiện lọc.")
     st.stop()
 
 f1, f2, f3 = st.columns(3)
 role_f = f1.selectbox("Lọc Page Quán / Đối Thủ", ["Tất cả", "Page Nhà", "Đối thủ"])
 fmt_f = f2.selectbox("Định dạng nội dung", ["Tất cả", "Video / Reels", "Hình ảnh", "Bài chữ / Link"])
-topic_f = f3.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].unique().tolist()))
+topic_f = f3.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].dropna().unique().tolist()))
 
 fdf = df.copy()
 if role_f != "Tất cả":
@@ -292,7 +374,7 @@ post_count = len(fdf) - video_count
 active_pages = int(fdf["Page / Thương hiệu"].nunique()) if not fdf.empty else 0
 
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Tổng nội dung quét được", f"{len(fdf)} ({video_count} Video · {post_count} Bài)")
+c1.metric("Tổng nội dung hiển thị", f"{len(fdf)} ({video_count} Video · {post_count} Bài)")
 c2.metric("Page có bài hoạt động", f"{active_pages} / {len(comp_list) + (1 if my_page.strip() else 0)} Page")
 c3.metric("Tổng lượt xem Video", f"{int(fdf['Views Video'].sum()):,}" if not fdf.empty else "0")
 c4.metric("Tương tác TB / nội dung", f"{int(fdf['Tổng tương tác'].mean()):,}" if not fdf.empty else "0")
