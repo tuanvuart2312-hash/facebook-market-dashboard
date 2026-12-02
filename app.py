@@ -69,7 +69,6 @@ def get_topic(text):
 
 
 def detect_media_info(item):
-    """Nhận diện bài đăng là Video/Reels, Hình ảnh hay Bài chữ, kèm lượt xem & thời lượng."""
     post_url = str(item.get("url") or item.get("postUrl") or "")
     media_list = item.get("media") or []
     is_video = bool(
@@ -93,7 +92,7 @@ def detect_media_info(item):
             if "video" in m_type or m.get("videoUrl") or m.get("playable_url"):
                 is_video = True
                 direct_media_url = direct_media_url or m.get("videoUrl") or m.get("playable_url") or ""
-                duration = duration or m.get("playable_duration_in_ms", 0) / 1000 if m.get("playable_duration_in_ms") else duration
+                duration = duration or (m.get("playable_duration_in_ms", 0) / 1000 if m.get("playable_duration_in_ms") else 0)
                 views = views or int(m.get("video_view_count") or 0)
 
     if is_video:
@@ -256,7 +255,15 @@ st.markdown(
 )
 
 comp_list = [x.strip() for x in comp_raw.splitlines() if x.strip()]
-if "df" not in st.session_state or run_btn:
+required_cols = {"Định dạng", "Views Video", "Thời lượng", "Nội dung / Phụ đề", "Link gốc"}
+need_reload = (
+    "df" not in st.session_state
+    or run_btn
+    or not isinstance(st.session_state["df"], pd.DataFrame)
+    or not required_cols.issubset(set(st.session_state["df"].columns))
+)
+
+if need_reload:
     try:
         st.session_state["df"] = get_data(my_page, comp_list, token, max_posts, days_back)
     except Exception as e:
