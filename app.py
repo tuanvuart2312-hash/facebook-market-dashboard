@@ -1,174 +1,131 @@
-import base64
-from pathlib import Path
-import plotly.express as px
-import streamlit as st
-from fb_collector import fetch_facebook_posts
-
-st.set_page_config(
-    page_title="Yogurt Garden - Market Intelligence",
-    page_icon="🍓",
-    layout="wide",
-)
-
-BASE_DIR = Path(__file__).resolve().parent
+from datetime import datetime, timedelta, timezone
+import pandas as pd
+import requests
 
 
-def find_image_base64(candidates: list[str]) -> tuple[str, str]:
-    """Tìm file ảnh đầu tiên tồn tại theo danh sách tên ứng viên, trả về (base64, mime_type)."""
-    for name in candidates:
-        p = BASE_DIR / name
-        if p.exists() and p.is_file():
-            ext = p.suffix.lower()
-            mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
-            return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
-    # Dự phòng: tự tìm bất kỳ file nào chứa 'logo' hoặc 'cover'
-    prefix = "logo" if "logo" in "".join(candidates).lower() else "cover"
-    for p in BASE_DIR.iterdir():
-        if p.is_file() and prefix in p.stem.lower() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
-            ext = p.suffix.lower()
-            mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
-            return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
-    return "", "image/jpeg"
+def _parse_post_date(raw_time) -> datetime | None:
+    """Chuyển đổi chuỗi ngày giờ từ API/dữ liệu mẫu về datetime (UTC)."""
+    if not raw_time:
+        return None
+    if isinstance(raw_time, datetime):
+        return raw_time if raw_time.tzinfo else raw_time.replace(tzinfo=timezone.utc)
+    s = str(raw_time).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        try:
+            dt = datetime.strptime(s[:10], "%Y-%m-%d")
+            return dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
 
 
-st.markdown(
-    """
-    <style>
-    .stApp {
-        background-color: #FAF5EA;
-        color: #4A2C20;
-    }
-    section[data-testid="stSidebar"] {
-        background-color: #F4EAD5;
-        border-right: 1px solid #E5D4B3;
-    }
-    div[data-testid="stMetric"] {
-        background-color: #FFFFFF;
-        border: 1px solid #EADBC8;
-        border-left: 5px solid #B8292F;
-        border-radius: 14px;
-        padding: 14px 18px;
-        box-shadow: 0 2px 6px rgba(74, 44, 32, 0.05);
-    }
-    div[data-testid="stMetricLabel"] {
-        color: #7A5444 !important;
-        font-weight: 600;
-    }
-    div[data-testid="stMetricValue"] {
-        color: #B8292F !important;
-        font-weight: 700;
-    }
-    .stButton > button[kind="primary"] {
-        background-color: #B8292F;
-        color: #FFFFFF;
-        border: none;
-        border-radius: 10px;
-        font-weight: 600;
-    }
-    .stButton > button[kind="primary"]:hover {
-        background-color: #961E23;
-        color: #FFFFFF;
-    }
-    .cover-box {
-        width: 100%;
-        border-radius: 18px;
-        overflow: hidden;
-        border: 2px solid #EADBC8;
-        box-shadow: 0 4px 14px rgba(74, 44, 32, 0.12);
-        margin-bottom: 12px;
-        background: #FFFDF9;
-    }
-    .cover-box img {
-        width: 100%;
-        max-height: 250px;
-        object-fit: cover;
-        object-position: center;
-        display: block;
-    }
-    .title-bar {
-        background: linear-gradient(90deg, #4A2C20 0%, #B8292F 100%);
-        color: #FFFDF9;
-        padding: 14px 20px;
-        border-radius: 14px;
-        margin-bottom: 16px;
-    }
-    .title-bar h2 {
-        margin: 0;
-        font-size: 1.35rem;
-        color: #FFFDF9;
-    }
-    .title-bar p {
-        margin: 4px 0 0 0;
-        font-size: 0.9rem;
-        color: #FCECD2;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+def classify_post_topic(text: str) -> str:
+    """Tự động gắn nhãn nhóm nội dung ngành sữa chua để vẽ biểu đồ."""
+    t = text.lower()
+    if any(k in t for k in ["giảm", "ưu đãi", "freeship", "combo", "tặng", "voucher", "khuyến mãi", "noel", "giáng sinh", "sale"]):
+        return "Ưu đãi & Combo bán hàng"
+    if any(k in t for k in ["healthy", "eat clean", "giảm cân", "dinh dưỡng", "protein", "tiêu hóa", "lợi khuẩn", "72h", "nguyên chất"]):
+        return "Dinh dưỡng & Quy trình"
+    if any(k in t for k in ["granola", "trái cây", "topping", "mật ong", "matcha", "socola", "dâu", "xoài", "hồng", "lê"]):
+        return "Công thức & Hương vị mới"
+    return "Thương hiệu & Đời sống"
 
-logo_b64, logo_mime = find_image_base64(["logo.jpg", "logo.png", "logo.jpeg", "logo.webp"])
-cover_b64, cover_mime = find_image_base64(["cover.jpg", "cover.png", "cover.jpeg", "cover.webp"])
 
-with st.sidebar:
-    if logo_b64:
-        st.markdown(
-            f"""
-            <div style="text-align: center; margin-bottom: 12px;">
-                <img src="data:{logo_mime};base64,{logo_b64}"
-                     style="width: 118px; height: 118px; object-fit: cover; border-radius: 50%;
-                            border: 3px solid #B8292F; box-shadow: 0 3px 10px rgba(74,44,32,0.15);" />
-                <div style="font-weight: 700; font-size: 1.05rem; color: #B8292F; margin-top: 8px;">
-                    YOGURT GARDEN
-                </div>
-                <div style="font-size: 0.82rem; color: #6E4B3A;">
-                    Market & Competitor Tracker
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        st.divider()
+def fetch_facebook_posts(
+    my_page_url: str,
+    competitor_urls: list[str],
+    apify_token: str,
+    max_posts: int = 15,
+    days_back: int = 7,
+) -> pd.DataFrame:
+    """Quét bài viết từ Fanpage quán và danh sách Fanpage đối thủ trong N ngày gần nhất (mặc định 7 ngày)."""
+    now_utc = datetime.now(timezone.utc)
+    cutoff_dt = now_utc - timedelta(days=days_back)
+    cutoff_date_str = cutoff_dt.strftime("%Y-%m-%d")
 
-    st.markdown("### Cài đặt API Key")
-    apify_token = st.text_input(
-        "Apify API Token",
-        type="password",
-        placeholder="Để trống để xem dữ liệu mẫu...",
-    )
+    all_urls = []
+    if my_page_url.strip():
+        all_urls.append({"url": my_page_url.strip(), "role": "Page Nhà"})
+    for u in competitor_urls[:10]:
+        if u.strip():
+            all_urls.append({"url": u.strip(), "role": "Đối thủ"})
 
-    st.markdown("### Fanpage Của Quán (Benchmark)")
-    my_page = st.text_input(
-        "Link Fanpage quán",
-        value="https://www.facebook.com/profile.php?id=61558845712653",
-    )
+    if not all_urls:
+        return pd.DataFrame()
 
-    st.markdown("### Fanpage Đối Thủ Theo Dõi")
-    competitors_raw = st.text_area(
-        "Danh sách link Fanpage đối thủ (mỗi dòng 1 link)",
-        value="https://www.facebook.com/lucasgreekyogurt\nhttps://www.facebook.com/suachuahylapbubble",
-        height=115,
-    )
+    # Dữ liệu mẫu trong 7 ngày gần nhất khi chưa nhập Apify Token
+    if not apify_token.strip():
+        d0 = now_utc.strftime("%Y-%m-%d")
+        d1 = (now_utc - timedelta(days=1)).strftime("%Y-%m-%d")
+        d2 = (now_utc - timedelta(days=2)).strftime("%Y-%m-%d")
+        d4 = (now_utc - timedelta(days=4)).strftime("%Y-%m-%d")
+        d6 = (now_utc - timedelta(days=6)).strftime("%Y-%m-%d")
 
-    max_posts = st.slider("Số bài quét mỗi Page", min_value=5, max_value=50, value=15, step=5)
-    run_btn = st.button("Quét & Phân Tích", type="primary", use_container_width=True)
-
-if cover_b64:
-    st.markdown(
-        f"""
-        <div class="cover-box">
-            <img src="data:{cover_mime};base64,{cover_b64}" alt="Ảnh bìa Yogurt Garden" />
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-st.markdown(
-    """
-    <div class="title-bar">
-        <h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2>
-        <p>Hệ thống theo dõi đối thủ ngành Sữa Chua Hy Lạp, đo lường tương tác & phân tích góc nội dung</p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+        sample = [
+            {
+                "Phân loại": "Page Nhà",
+                "Page / Thương hiệu": "Yogurt Garden (Page Nhà)",
+                "Link Page": my_page_url or "https://www.facebook.com/profile.php?id=61558845712653",
+                "Nhóm Nội Dung": "Công thức & Hương vị mới",
+                "Nội dung bài đăng": "Sữa chua Hy Lạp vị dâu tây & hồng lê sánh mịn, đặt hũ ăn xế văn phòng hôm nay",
+                "Likes": 210,
+                "Comments": 28,
+                "Shares": 15,
+                "Ngày đăng": d0,
+                "Link bài viết": my_page_url or "https://www.facebook.com/profile.php?id=61558845712653",
+            },
+            {
+                "Phân loại": "Đối thủ",
+                "Page / Thương hiệu": "Lucas Greek Yogurt Vietnam",
+                "Link Page": "https://www.facebook.com/lucasgreekyogurt",
+                "Nhóm Nội Dung": "Dinh dưỡng & Quy trình",
+                "Nội dung bài đăng": "Quy trình ủ tách whey chuẩn vị Hy Lạp, giữ trọn đạm tự nhiên và độ dẻo mịn",
+                "Likes": 465,
+                "Comments": 62,
+                "Shares": 41,
+                "Ngày đăng": d1,
+                "Link bài viết": "https://www.facebook.com/lucasgreekyogurt",
+            },
+            {
+                "Phân loại": "Đối thủ",
+                "Page / Thương hiệu": "Sữa chua Hy Lạp Bubble",
+                "Link Page": "https://www.facebook.com/suachuahylapbubble",
+                "Nhóm Nội Dung": "Công thức & Hương vị mới",
+                "Nội dung bài đăng": "Hũ Greek Yogurt mix granola hạt dinh dưỡng và trái cây tươi theo mùa",
+                "Likes": 330,
+                "Comments": 44,
+                "Shares": 22,
+                "Ngày đăng": d2,
+                "Link bài viết": "https://www.facebook.com/suachuahylapbubble",
+            },
+            {
+                "Phân loại": "Đối thủ",
+                "Page / Thương hiệu": "Việt Healthy",
+                "Link Page": "https://www.facebook.com/viethealthy",
+                "Nhóm Nội Dung": "Ưu đãi & Combo bán hàng",
+                "Nội dung bài đăng": "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước",
+                "Likes": 275,
+                "Comments": 31,
+                "Shares": 19,
+                "Ngày đăng": d4,
+                "Link bài viết": "https://www.facebook.com/viethealthy",
+            },
+            {
+                "Phân loại": "Đối thủ",
+                "Page / Thương hiệu": "Sữa chua dẻo Ting Tong",
+                "Link Page": "https://www.facebook.com/suachuadeotingtong",
+                "Nhóm Nội Dung": "Thương hiệu & Đời sống",
+                "Nội dung bài đăng": "Góc tụ tập cuối tuần cùng sữa chua dẻo cacao, matcha và trái cây tươi",
+                "Likes": 198,
+                "Comments": 25,
+                "Shares": 11,
+                "Ngày đăng": d6,
+                "Link bài viết": "https://www.facebook.com/suachuadeotingtong",
+            },
+        ]
+        df = pd.DataFrame(sample)
+        df["Tổng
