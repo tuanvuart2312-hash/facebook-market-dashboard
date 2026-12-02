@@ -11,7 +11,6 @@ BASE_DIR = Path(__file__).resolve().parent
 
 
 def load_img(names, keyword):
-    # 1. Tìm theo danh sách tên chuẩn
     for n in names:
         p = BASE_DIR / n
         if p.exists() and p.is_file():
@@ -19,7 +18,6 @@ def load_img(names, keyword):
             mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
             return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
 
-    # 2. Tự dò file ảnh có chứa từ khóa logo / cover
     img_exts = {".jpg", ".jpeg", ".png", ".webp"}
     all_imgs = sorted([p for p in BASE_DIR.iterdir() if p.is_file() and p.suffix.lower() in img_exts])
     for p in all_imgs:
@@ -28,9 +26,7 @@ def load_img(names, keyword):
             mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
             return base64.b64encode(p.read_bytes()).decode("utf-8"), mime
 
-    # 3. Dự phòng: tự nhận diện theo kích thước/tên nếu chỉ có 2 file ảnh gốc (tên dài từ Facebook)
     if len(all_imgs) >= 2:
-        # File tên chứa 8770942601023751397 là logo, file chứa 1005836864963081051 là cover
         target_id = "8770942601023751397" if keyword == "logo" else "1005836864963081051"
         for p in all_imgs:
             if target_id in p.stem:
@@ -72,6 +68,45 @@ def get_topic(text):
     return "Thương hiệu & Đời sống"
 
 
+def detect_media_info(item):
+    """Nhận diện bài đăng là Video/Reels, Hình ảnh hay Bài chữ, kèm lượt xem & thời lượng."""
+    post_url = str(item.get("url") or item.get("postUrl") or "")
+    media_list = item.get("media") or []
+    is_video = bool(
+        item.get("isVideo")
+        or "/reel/" in post_url
+        or "/videos/" in post_url
+        or "/watch" in post_url
+        or item.get("videoUrl")
+        or item.get("viewsCount")
+        or item.get("videoViewCount")
+    )
+    duration = item.get("videoDuration") or item.get("duration") or 0
+    views = int(item.get("viewsCount") or item.get("videoViewCount") or item.get("playCount") or 0)
+    direct_media_url = item.get("videoUrl") or ""
+
+    if isinstance(media_list, list):
+        for m in media_list:
+            if not isinstance(m, dict):
+                continue
+            m_type = str(m.get("__typename") or m.get("type") or "").lower()
+            if "video" in m_type or m.get("videoUrl") or m.get("playable_url"):
+                is_video = True
+                direct_media_url = direct_media_url or m.get("videoUrl") or m.get("playable_url") or ""
+                duration = duration or m.get("playable_duration_in_ms", 0) / 1000 if m.get("playable_duration_in_ms") else duration
+                views = views or int(m.get("video_view_count") or 0)
+
+    if is_video:
+        fmt = "Video / Reels"
+    elif media_list or item.get("imageUrl") or item.get("images"):
+        fmt = "Hình ảnh"
+    else:
+        fmt = "Bài chữ / Link"
+
+    dur_str = f"{int(round(float(duration)))}s" if duration else "-"
+    return fmt, views, dur_str, direct_media_url
+
+
 def get_data(my_page, comp_urls, token, max_posts, days_back):
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days_back)
@@ -87,28 +122,40 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
     if not token.strip():
         default_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
         sample = [
-            (0, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Công thức & Hương vị mới", "Sữa chua Hy Lạp vị dâu tây & hồng lê sánh mịn, đặt hũ ăn xế văn phòng hôm nay", 210, 28, 15),
-            (1, "Đối thủ", "Lucas Greek Yogurt Vietnam", "https://www.facebook.com/lucasgreekyogurt", "Dinh dưỡng & Quy trình", "Quy trình ủ tách whey chuẩn vị Hy Lạp, giữ trọn đạm tự nhiên và độ dẻo mịn", 465, 62, 41),
-            (2, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Công thức & Hương vị mới", "Hũ Greek Yogurt mix granola hạt dinh dưỡng và trái cây tươi theo mùa", 330, 44, 22),
-            (4, "Đối thủ", "Việt Healthy", "https://www.facebook.com/viethealthy", "Ưu đãi & Combo bán hàng", "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước", 275, 31, 19),
-            (6, "Đối thủ", "Sữa chua dẻo Ting Tong", "https://www.facebook.com/suachuadeotingtong", "Thương hiệu & Đời sống", "Góc tụ tập cuối tuần cùng sữa chua dẻo cacao, matcha và trái cây tươi", 198, 25, 11),
+            (0, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Video / Reels", "Công thức & Hương vị mới",
+             "[Reels] Cận cảnh múc thìa sữa chua Hy Lạp dâu tây & hồng lê dẻo quánh sánh mịn", 12400, "24s", 245, 34, 21),
+            (1, "Page Nhà", "Yogurt Garden (Page Nhà)", default_url, "Hình ảnh", "Ưu đãi & Combo bán hàng",
+             "Menu hũ Greek Yogurt ăn xế văn phòng, tặng kèm topping hạt dinh dưỡng", 0, "-", 180, 22, 14),
+            (1, "Đối thủ", "Lucas Greek Yogurt Vietnam", "https://www.facebook.com/lucasgreekyogurt", "Video / Reels", "Dinh dưỡng & Quy trình",
+             "[Video] Quy trình ủ tách whey 72h chuẩn vị Hy Lạp, giữ trọn đạm tự nhiên", 38500, "45s", 520, 74, 49),
+            (2, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Video / Reels", "Công thức & Hương vị mới",
+             "[Reels] ASMR đổ mật ong hoa nhãn lên hũ Greek Yogurt mix granola trái cây", 29100, "19s", 410, 51, 33),
+            (3, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Hình ảnh", "Công thức & Hương vị mới",
+             "Bộ ảnh 4 vị sữa chua Hy Lạp trái cây nhiệt đới mới lên kệ tuần này", 0, "-", 290, 38, 18),
+            (4, "Đối thủ", "Việt Healthy", "https://www.facebook.com/viethealthy", "Hình ảnh", "Ưu đãi & Combo bán hàng",
+             "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước", 0, "-", 275, 31, 19),
+            (5, "Đối thủ", "Sữa chua dẻo Ting Tong", "https://www.facebook.com/suachuadeotingtong", "Video / Reels", "Thương hiệu & Đời sống",
+             "[Reels] Một ngày bán 500 phần sữa chua dẻo cacao & matcha tại cửa hàng", 18900, "32s", 315, 42, 27),
         ]
         rows = []
-        for d_ago, role, brand, purl, topic, txt, lk, cm, sh in sample:
+        for d_ago, role, brand, purl, fmt, topic, txt, views, dur, lk, cm, sh in sample:
             pdt = now - timedelta(days=d_ago)
             if pdt >= cutoff:
                 rows.append({
                     "Phân loại": role,
+                    "Định dạng": fmt,
                     "Page / Thương hiệu": brand,
                     "Link Page": purl,
                     "Nhóm Nội Dung": topic,
-                    "Nội dung bài đăng": txt,
+                    "Nội dung / Phụ đề": txt,
+                    "Views Video": views,
+                    "Thời lượng": dur,
                     "Likes": lk,
                     "Comments": cm,
                     "Shares": sh,
                     "Tổng tương tác": lk + cm + sh,
                     "Ngày đăng": pdt.strftime("%Y-%m-%d"),
-                    "Link bài viết": purl,
+                    "Link gốc": purl,
                 })
         return pd.DataFrame(rows)
 
@@ -118,8 +165,9 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
         "startUrls": [{"url": p} for p, _ in all_pages],
         "resultsLimit": max_posts,
         "onlyPostsNewerThan": cutoff.strftime("%Y-%m-%d"),
+        "captionText": True,
     }
-    resp = requests.post(url, json=payload, timeout=180)
+    resp = requests.post(url, json=payload, timeout=240)
     resp.raise_for_status()
     rows = []
     for item in resp.json():
@@ -127,22 +175,26 @@ def get_data(my_page, comp_urls, token, max_posts, days_back):
         if pdt is not None and pdt < cutoff:
             continue
         purl = (item.get("pageUrl") or item.get("facebookUrl") or "").rstrip("/")
-        txt = item.get("text") or ""
+        txt = item.get("text") or item.get("caption") or item.get("description") or ""
+        fmt, views, dur_str, _ = detect_media_info(item)
         lk = int(item.get("likes") or 0)
         cm = int(item.get("comments") or 0)
         sh = int(item.get("shares") or 0)
         rows.append({
             "Phân loại": role_map.get(purl, "Đối thủ"),
+            "Định dạng": fmt,
             "Page / Thương hiệu": item.get("pageName") or purl,
             "Link Page": purl,
             "Nhóm Nội Dung": get_topic(txt),
-            "Nội dung bài đăng": txt[:160] + ("..." if len(txt) > 160 else ""),
+            "Nội dung / Phụ đề": txt[:160] + ("..." if len(txt) > 160 else ""),
+            "Views Video": views,
+            "Thời lượng": dur_str,
             "Likes": lk,
             "Comments": cm,
             "Shares": sh,
             "Tổng tương tác": lk + cm + sh,
             "Ngày đăng": pdt.strftime("%Y-%m-%d") if pdt else str(item.get("time") or "")[:10],
-            "Link bài viết": item.get("url") or purl,
+            "Link gốc": item.get("url") or purl,
         })
     return pd.DataFrame(rows)
 
@@ -190,16 +242,16 @@ with st.sidebar:
         "https://www.facebook.com/suachuanha",
         "https://www.facebook.com/suachuathachlanep",
     ])
-    comp_raw = st.text_area("10 Fanpage đối thủ (mỗi dòng 1 link)", value=default_comps, height=160)
+    comp_raw = st.text_area("10 Fanpage đối thủ (mỗi dòng 1 link)", value=default_comps, height=155)
     days_back = st.selectbox("Khung thời gian quét", [7, 14, 30], index=0, format_func=lambda d: f"{d} ngày gần nhất")
-    max_posts = st.slider("Số bài tối đa / Page", 5, 50, 15, 5)
-    run_btn = st.button("Quét & Phân Tích", type="primary", use_container_width=True)
+    max_posts = st.slider("Số bài & video tối đa / Page", 5, 50, 20, 5)
+    run_btn = st.button("Quét Bài Đăng & Video", type="primary", use_container_width=True)
 
 if cover_b64:
     st.markdown(f'<div class="cover-box"><img src="data:{cover_mime};base64,{cover_b64}" /></div>', unsafe_allow_html=True)
 
 st.markdown(
-    '<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Theo dõi 10 Fanpage đối thủ & bài đăng trong 7 ngày gần nhất</p></div>',
+    '<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Bóc tách bài đăng, hình ảnh & Video/Reels của 10 Fanpage đối thủ trong 7 ngày gần nhất</p></div>',
     unsafe_allow_html=True,
 )
 
@@ -213,26 +265,38 @@ if "df" not in st.session_state or run_btn:
 
 df = st.session_state["df"]
 if df.empty:
-    st.warning("Không có bài viết nào trong khung thời gian đã chọn.")
+    st.warning("Không có bài đăng hoặc video nào trong khung thời gian đã chọn.")
     st.stop()
 
-f1, f2 = st.columns(2)
+f1, f2, f3 = st.columns(3)
 role_f = f1.selectbox("Lọc Page Quán / Đối Thủ", ["Tất cả", "Page Nhà", "Đối thủ"])
-topic_f = f2.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].unique().tolist()))
+fmt_f = f2.selectbox("Định dạng nội dung", ["Tất cả", "Video / Reels", "Hình ảnh", "Bài chữ / Link"])
+topic_f = f3.selectbox("Lọc theo Nhóm Nội Dung", ["Tất cả"] + sorted(df["Nhóm Nội Dung"].unique().tolist()))
 
 fdf = df.copy()
 if role_f != "Tất cả":
     fdf = fdf[fdf["Phân loại"] == role_f]
+if fmt_f != "Tất cả":
+    fdf = fdf[fdf["Định dạng"] == fmt_f]
 if topic_f != "Tất cả":
     fdf = fdf[fdf["Nhóm Nội Dung"] == topic_f]
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Tổng bài viết quét được", f"{len(fdf)} bài")
-c2.metric("Tương tác TB / bài", f"{int(fdf['Tổng tương tác'].mean()):,}" if not fdf.empty else "0")
-c3.metric("Bài tương tác cao nhất", f"{int(fdf['Tổng tương tác'].max()):,}" if not fdf.empty else "0")
-c4.metric("Tổng lượt chia sẻ", f"{int(fdf['Shares'].sum()):,}" if not fdf.empty else "0")
+video_count = int((fdf["Định dạng"] == "Video / Reels").sum()) if not fdf.empty else 0
+post_count = len(fdf) - video_count
 
-t1, t2, t3 = st.tabs(["Bảng Xếp Hạng Bài Viết", "So Sánh Page Quán vs Đối Thủ", "Phân Tích Góc Nội Dung"])
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Tổng nội dung quét được", f"{len(fdf)} ({video_count} Video · {post_count} Bài)")
+c2.metric("Tổng lượt xem Video", f"{int(fdf['Views Video'].sum()):,}" if not fdf.empty else "0")
+c3.metric("Tương tác TB / nội dung", f"{int(fdf['Tổng tương tác'].mean()):,}" if not fdf.empty else "0")
+c4.metric("Bài / Video tương tác cao nhất", f"{int(fdf['Tổng tương tác'].max()):,}" if not fdf.empty else "0")
+
+t1, t2, t3, t4 = st.tabs([
+    "Bảng Xếp Hạng Bài & Video",
+    "So Sánh Page Quán vs Đối Thủ",
+    "Hiệu Suất Video vs Bài Ảnh",
+    "Phân Tích Góc Nội Dung",
+])
+
 with t1:
     r_df = fdf.sort_values("Tổng tương tác", ascending=False).reset_index(drop=True)
     r_df.index += 1
@@ -241,16 +305,45 @@ with t1:
         use_container_width=True,
         column_config={
             "Link Page": st.column_config.LinkColumn("Link Page", display_text="Mở Page"),
-            "Link bài viết": st.column_config.LinkColumn("Bài gốc", display_text="Xem bài"),
+            "Link gốc": st.column_config.LinkColumn("Xem bài / Video", display_text="Mở gốc"),
+            "Views Video": st.column_config.NumberColumn("Views Video", format="%d"),
         },
     )
+
 with t2:
     if not fdf.empty:
-        s_df = fdf.groupby(["Page / Thương hiệu", "Phân loại"], as_index=False)[["Likes", "Comments", "Shares", "Tổng tương tác"]].mean().round(1)
-        fig1 = px.bar(s_df, x="Page / Thương hiệu", y="Tổng tương tác", color="Phân loại", color_discrete_map={"Page Nhà": "#B8292F", "Đối thủ": "#2E6F40"}, text_auto=True)
+        s_df = fdf.groupby(["Page / Thương hiệu", "Phân loại"], as_index=False)[["Views Video", "Likes", "Comments", "Shares", "Tổng tương tác"]].mean().round(1)
+        fig1 = px.bar(
+            s_df, x="Page / Thương hiệu", y="Tổng tương tác", color="Phân loại",
+            color_discrete_map={"Page Nhà": "#B8292F", "Đối thủ": "#2E6F40"}, text_auto=True,
+            title="Tương tác trung bình mỗi bài/video: Page Quán vs Đối Thủ",
+        )
         st.plotly_chart(fig1, use_container_width=True)
+
 with t3:
     if not fdf.empty:
-        tp_df = fdf.groupby("Nhóm Nội Dung", as_index=False).agg(So_bai=("Nội dung bài đăng", "count"), Tuong_tac_TB=("Tổng tương tác", "mean")).round(1)
-        fig2 = px.bar(tp_df, x="Nhóm Nội Dung", y="Tuong_tac_TB", color="So_bai", color_continuous_scale=["#F3C6C8", "#B8292F"], text_auto=True)
+        fmt_df = fdf.groupby(["Page / Thương hiệu", "Định dạng"], as_index=False).agg(
+            So_luong=("Nội dung / Phụ đề", "count"),
+            Tuong_tac_TB=("Tổng tương tác", "mean"),
+            Tong_views=("Views Video", "sum"),
+        ).round(1)
+        fig_fmt = px.bar(
+            fmt_df, x="Page / Thương hiệu", y="Tuong_tac_TB", color="Định dạng", barmode="group",
+            color_discrete_map={"Video / Reels": "#B8292F", "Hình ảnh": "#D9822B", "Bài chữ / Link": "#6E4B3A"},
+            text_auto=True, title="So sánh tương tác trung bình giữa Video/Reels và Hình ảnh theo từng Page",
+        )
+        st.plotly_chart(fig_fmt, use_container_width=True)
+
+with t4:
+    if not fdf.empty:
+        tp_df = fdf.groupby("Nhóm Nội Dung", as_index=False).agg(
+            So_bai=("Nội dung / Phụ đề", "count"),
+            Tuong_tac_TB=("Tổng tương tác", "mean"),
+            Tong_views=("Views Video", "sum"),
+        ).round(1)
+        fig2 = px.bar(
+            tp_df, x="Nhóm Nội Dung", y="Tuong_tac_TB", color="So_bai",
+            color_continuous_scale=["#F3C6C8", "#B8292F"], text_auto=True,
+            title="Hiệu quả tương tác trung bình theo từng Nhóm Nội Dung",
+        )
         st.plotly_chart(fig2, use_container_width=True)
