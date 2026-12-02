@@ -120,7 +120,7 @@ DEFAULT_COMPETITORS = [
     "https://www.facebook.com/sweethealthy.hn",
 ]
 
-def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
+def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1, mode_label="Mẫu (Chưa có Token)"):
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days_back)
     all_pages = []
@@ -130,7 +130,8 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
         if u.strip():
             all_pages.append((u.strip(), "Đối thủ"))
     if not all_pages:
-        return pd.DataFrame()
+        return pd.DataFrame(), "Chưa chọn Page nào"
+
     if not token.strip():
         default_url = my_page.strip() or "https://www.facebook.com/profile.php?id=61558845712653"
         sample = [
@@ -141,6 +142,9 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
             (3, "Đối thủ", "Sữa chua Hy Lạp Bubble", "https://www.facebook.com/suachuahylapbubble", "Hình ảnh", "Công thức & Hương vị mới", "Bộ ảnh 4 vị sữa chua Hy Lạp trái cây nhiệt đới mới lên kệ tuần này", 0, "-", 290, 38, 18),
             (4, "Đối thủ", "Việt Healthy", "https://www.facebook.com/viethealthy", "Hình ảnh", "Ưu đãi & Combo bán hàng", "Combo bữa sáng eat-clean kèm sữa chua Hy Lạp giảm 15% cho đơn đặt trước", 0, "-", 275, 31, 19),
             (5, "Đối thủ", "Sữa chua dẻo Ting Tong", "https://www.facebook.com/suachuadeotingtong", "Video / Reels", "Thương hiệu & Đời sống", "[Reels] Một ngày bán 500 phần sữa chua dẻo cacao & matcha tại cửa hàng", 18900, "32s", 315, 42, 27),
+            (2, "Đối thủ", "Greek Yogurt Hà Nội", "https://www.facebook.com/greekyogurt.hanoi", "Hình ảnh", "Công thức & Hương vị mới", "Set hũ Greek Yogurt vị xoài chín & hạt chia cho team văn phòng giờ chiều", 0, "-", 230, 29, 12),
+            (3, "Đối thủ", "Granola Việt Nam", "https://www.facebook.com/granolavietnam", "Video / Reels", "Dinh dưỡng & Quy trình", "[Reels] Trộn granola nướng mật ong tươi mỗi sáng ăn cùng sữa chua không đường", 15600, "21s", 260, 35, 20),
+            (4, "Đối thủ", "Eat Clean Hà Nội", "https://www.facebook.com/eatclean.hanoi", "Hình ảnh", "Ưu đãi & Combo bán hàng", "Thực đơn bữa phụ healthy tuần mới: sữa chua Hy Lạp trái cây cắt sẵn giao nhanh", 0, "-", 195, 18, 9),
         ]
         rows = []
         for d_ago, role, brand, purl, fmt, topic, txt, views, dur, lk, cm, sh in sample:
@@ -153,7 +157,9 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
                     "Likes": lk, "Comments": cm, "Shares": sh, "Tổng tương tác": total_eng,
                     "Ngày đăng": pdt.strftime("%Y-%m-%d"), "Link gốc": purl,
                 })
-        return pd.DataFrame(rows)
+        status = f"DỮ LIỆU MẪU (Chưa nhập Apify Token) · Quét {days_back} ngày gần nhất ({now.strftime('%Y-%m-%d')})"
+        return pd.DataFrame(rows), status
+
     url = f"https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items?token={token.strip()}"
     role_map = {p.rstrip("/"): r for p, r in all_pages}
     payload = {
@@ -164,8 +170,9 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
     }
     resp = requests.post(url, json=payload, timeout=300)
     resp.raise_for_status()
+    raw_items = resp.json()
     rows = []
-    for item in resp.json():
+    for item in raw_items:
         pdt = parse_dt(item.get("time") or item.get("timestamp"))
         if pdt is None or pdt < cutoff:
             continue
@@ -194,7 +201,8 @@ def get_data(my_page, comp_urls, token, max_posts, days_back, min_engagement=1):
             "Ngày đăng": pdt.strftime("%Y-%m-%d"),
             "Link gốc": item.get("url") or purl,
         })
-    return pd.DataFrame(rows)
+    status = f"DỮ LIỆU THẬT TỪ APIFY · Cập nhật lúc {now.strftime('%H:%M:%S %d/%m/%Y')} · Lọc {days_back} ngày gần nhất ({len(rows)}/{len(raw_items)} mục đạt chuẩn)"
+    return pd.DataFrame(rows), status
 
 st.markdown("""
 <style>
@@ -206,7 +214,7 @@ div[data-testid="stMetricValue"] { color: #B8292F !important; font-weight: 700; 
 .stButton > button[kind="primary"] { background-color: #B8292F; color: #FFFFFF; border: none; border-radius: 10px; font-weight: 600; }
 .cover-box { width: 100%; border-radius: 18px; overflow: hidden; border: 2px solid #EADBC8; margin-bottom: 12px; }
 .cover-box img { width: 100%; max-height: 250px; object-fit: cover; display: block; }
-.title-bar { background: linear-gradient(90deg, #4A2C20 0%, #B8292F 100%); color: #FFFDF9; padding: 14px 20px; border-radius: 14px; margin-bottom: 16px; }
+.title-bar { background: linear-gradient(90deg, #4A2C20 0%, #B8292F 100%); color: #FFFDF9; padding: 14px 20px; border-radius: 14px; margin-bottom: 14px; }
 .title-bar h2 { color: #FFFDF9; margin: 0; }
 .title-bar p { font-size: 0.9rem; color: #FCECD2; margin: 4px 0 0 0; }
 </style>
@@ -219,7 +227,7 @@ with st.sidebar:
     if logo_b64:
         st.markdown(f'<div style="text-align:center;margin-bottom:10px;"><img src="data:{logo_mime};base64,{logo_b64}" style="width:110px;height:110px;object-fit:cover;border-radius:50%;border:3px solid #B8292F;"/><div style="font-weight:700;color:#B8292F;margin-top:6px;">YOGURT GARDEN</div></div>', unsafe_allow_html=True)
         st.divider()
-    token = st.text_input("Apify API Token", type="password", placeholder="Để trống để xem dữ liệu mẫu...")
+    token = st.text_input("Apify API Token", type="password", placeholder="Dán Apify Token để quét bài thật...")
     my_page = st.text_input("Link Fanpage quán", value="https://www.facebook.com/profile.php?id=61558845712653")
     comp_raw = st.text_area("30 Fanpage đối thủ đang hoạt động (mỗi dòng 1 link)", value="\n".join(DEFAULT_COMPETITORS), height=200)
     days_back = st.selectbox("Khung thời gian quét", [7, 14, 30], index=0, format_func=lambda d: f"{d} ngày gần nhất")
@@ -230,18 +238,32 @@ with st.sidebar:
 if cover_b64:
     st.markdown(f'<div class="cover-box"><img src="data:{cover_mime};base64,{cover_b64}" /></div>', unsafe_allow_html=True)
 
-st.markdown('<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Theo dõi 30 Fanpage đối thủ còn hoạt động · Bóc tách bài đăng & Video/Reels trong 7 ngày gần nhất</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="title-bar"><h2>YOGURT GARDEN — FACEBOOK MARKET INTELLIGENCE</h2><p>Theo dõi 30 Fanpage đối thủ còn hoạt động · Bóc tách bài đăng & Video/Reels</p></div>', unsafe_allow_html=True)
 
 comp_list = [x.strip() for x in comp_raw.splitlines() if x.strip()][:30]
 required_cols = {"Định dạng", "Views Video", "Thời lượng", "Nội dung / Phụ đề", "Link gốc"}
-need_reload = ("df" not in st.session_state or run_btn or not isinstance(st.session_state["df"], pd.DataFrame) or not required_cols.issubset(set(st.session_state["df"].columns)))
+sig = f"{token.strip()}|{my_page.strip()}|{','.join(comp_list)}|{max_posts}|{days_back}|{min_engagement}"
+need_reload = ("df" not in st.session_state or "data_sig" not in st.session_state or st.session_state["data_sig"] != sig or run_btn or not isinstance(st.session_state["df"], pd.DataFrame) or not required_cols.issubset(set(st.session_state["df"].columns)))
 
 if need_reload:
-    try:
-        st.session_state["df"] = get_data(my_page, comp_list, token, max_posts, days_back, min_engagement)
-    except Exception as e:
-        st.error(f"Lỗi lấy dữ liệu: {e}")
-        st.session_state["df"] = get_data(my_page, comp_list, "", max_posts, days_back, min_engagement)
+    with st.spinner("Đang quét và lọc dữ liệu theo khung thời gian đã chọn..."):
+        try:
+            df_new, status_msg = get_data(my_page, comp_list, token, max_posts, days_back, min_engagement)
+            st.session_state["df"] = df_new
+            st.session_state["status_msg"] = status_msg
+            st.session_state["data_sig"] = sig
+        except Exception as e:
+            st.error(f"Lỗi lấy dữ liệu từ Apify: {e}")
+            df_fb, status_msg = get_data(my_page, comp_list, "", max_posts, days_back, min_engagement)
+            st.session_state["df"] = df_fb
+            st.session_state["status_msg"] = status_msg + " (Dự phòng do lỗi API)"
+            st.session_state["data_sig"] = sig
+
+status_text = st.session_state.get("status_msg", "")
+if "DỮ LIỆU MẪU" in status_text or "Dự phòng" in status_text:
+    st.info(status_text + " — Muốn lấy bài viết mới thực tế từ Facebook, hãy nhập Apify API Token ở thanh bên trái.")
+elif status_text:
+    st.success(status_text)
 
 df = st.session_state["df"]
 if df.empty:
